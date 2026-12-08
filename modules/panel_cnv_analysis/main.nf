@@ -7,19 +7,19 @@ process panel_cnv_analysis {
   containerOptions '--entrypoint ""'
   cpus params.cpus
 
-  publishDir "${publish_dir}", mode: 'copy', overwrite: true
+  publishDir { publish_dir }, mode: 'copy', overwrite: true
 
   input:
-    tuple path(align_dir), val(run_id), val(publish_dir)
+    tuple path(align_dir), val(panel), val(run_id), val(publish_dir)
 
   output:
     // Keep run_id in the path name for clarity
-    path("panel_cnv_analysis.${run_id}")
+    tuple path("panel_cnv_analysis.${run_id}"), val(panel), val(run_id), val(publish_dir)
 
   script:
     // Set default params if not provided
     def method
-    if (params.panel == 'wes_panel') {
+    if (panel == 'wes_panel') {
       method = 'hybrid_capture'
     } else {
       method = 'amplicon'
@@ -29,7 +29,7 @@ process panel_cnv_analysis {
     python3 /app/scripts/panel_cnv_analysis.py \
       -t ${align_dir} \
       -a ${params.assembly} \
-      -p ${params.panel} \
+      -p ${panel} \
       -m ${method} \
       -c ${task.cpus} \
       --run_id ${run_id} \

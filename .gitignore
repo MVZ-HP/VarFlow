@@ -14,5 +14,8 @@ report.html
 dag.dot
 dag-*.dot
 
+# Python test cache
+__pycache__/
+
 # Codex
 .codex

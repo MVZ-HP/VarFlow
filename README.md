@@ -9,9 +9,9 @@ VarFlow standardizes routine panel and exome analysis into a single reproducible
 - Aligns paired-end FASTQs to `hg19` or `hg38`
 - Performs SNV calling from aligned BAMs
 - Runs coverage QC with panel-specific minimum coverage defaults
-- Runs CNV analysis for `wes_panel`, `lymphom`, and `myeloid`
+- Runs CNV analysis for `wes_panel`, `lymphom`, `myeloid`, `b_lymphoid`, `t_lymphoid`, and `EGP`
 - Annotates SNVs with VEP
-- Runs amplicon-only indel calling and annotation when enabled
+- Runs indel calling and annotation for amplicon panels and `mrd_flt3` when enabled
 - Publishes all outputs into a single run-specific directory together with a pipeline log file
 
 All analysis steps run inside Docker containers pinned in the workflow modules.
@@ -22,19 +22,26 @@ The selected panel determines the complete analysis workflow; a separate mode pa
 
 | Panel | Workflow | Default `mincov` | Default `minvaf` | Default `minvad` | Notes |
 | --- | --- | ---: | ---: | ---: | --- |
+| `wes` | Whole-exome / hybrid capture | 200 | 1.0 | 10 | Alignment, SNV calling, coverage QC, and annotation; CNV skipped until supported |
 | `wes_panel` | Whole-exome / hybrid capture | 200 | 1.0 | 10 | CNV enabled by default |
 | `lymphom`, `myeloid` | Amplicon sequencing | 400 | 1.5 | 10 | Indel calling enabled unless `--skip_indel` is set |
-| `b_lymphoid`, `t_lymphoid` | UMI-based amplicon sequencing | 400 | 1.5 | 10 | UMI extraction and indel calling enabled; CNV skipped |
+| `b_lymphoid`, `t_lymphoid` | UMI-based amplicon sequencing | 400 | 1.5 | 10 | UMI extraction, indel calling, and CNV analysis enabled |
+| `EGP` | Einzel-Gen-Panel, UMI-based amplicon sequencing | 400 | 1.5 | 10 | Passed as `reste_panel` to SNV/QC/annotation and `EGP` to CNV; UMI extraction and indel calling enabled; CNV enabled |
 | `mrd` | MRD processing | 15000 for coverage QC, 6000 for annotation | 0.2 | 30 | CNV is skipped automatically |
+| `mrd_flt3` | FLT3 MRD indel analysis | 2500000 for coverage QC; container default for annotation | 0.003 | 200 | SNV calling, SNV annotation, and CNV skipped; indel calling uses `-f 0.00003 -s 3` |
 
 Additional panel-dependent behavior in alignment:
 
-- `wes_panel`: defaults to `dedup_mode=umi`
-- `lymphom` and `myeloid`: default to `dedup_mode=none` and skip trimming unless overridden
-- `b_lymphoid` and `t_lymphoid`: default to `dedup_mode=umi` and UMI extraction; UMI extraction can be disabled with `--extract_umis false`
-- `mrd`: defaults to `dedup_mode=umi`, UMI extraction, and indel-friendly alignment; UMI extraction can be disabled with `--extract_umis false`
+- `wes` and `wes_panel`: default to `dedup_mode=umi`; alignment receives no panel argument
+- `lymphom` and `myeloid`: default to `dedup_mode=none`, skip trimming, and use indel-friendly alignment
+- `b_lymphoid`, `t_lymphoid`, and `EGP`: default to `dedup_mode=umi` and UMI extraction; UMI extraction can be disabled with `--extract_umis false`
+- `mrd` and `mrd_flt3`: default to `dedup_mode=umi`, UMI extraction, and indel-friendly alignment; UMI extraction can be disabled with `--extract_umis false`
 
-MRD SNV calling disables pre-realignment. MRD annotation excludes `weak_evidence` calls by default.
+`wes` is passed unchanged to `ngs_snv_call`, `panel_cov_qc` (v1.0.14), and `panel_var_annotate`. It uses the same alignment options, coverage QC defaults (`mincov=200`, `lowcov=100`), and annotation thresholds as `wes_panel`, including user overrides. Coverage QC runs for FASTQ, BAM, and combined BAM/VCF inputs unless `--skip_covqc` is set. CNV is skipped until supported; indel analysis is also omitted. `wes` is accepted in panel assignment TSVs and retained in output paths and run logs.
+
+`mrd_flt3` runs alignment, coverage QC (using panel `mrd_flt3` with `mincov=2500000`), `panel_indel_call`, and `panel_var_annotate_indel` (using panel `mrd_flt3`). Indel annotation defaults to `minvaf=0.003` (`-f 0.003`) and `minvad=200` (`-r 200`); `mincov` uses the container's panel default. Explicit `--mincov`, `--minvaf`, or `--minvad` values override these defaults. These annotation overrides do not change the caller's fixed `-f 0.00003 -s 3` arguments.
+
+MRD SNV calling disables pre-realignment. MRD annotation excludes `weak_evidence` calls by default and passes `--af_th_hard 0.2` to `panel_var_annotate` only; `panel_var_annotate_indel` does not receive this option.
 
 ## Supported Input Entry Points
 
@@ -46,6 +53,8 @@ Exactly one of the following input options must be provided:
 | `--bams_dir` | BAM files | Starts from SNV calling / downstream analyses |
 | `--vcfs_dir` | VCF files | Annotation only |
 | `--bam_vcf_dir` | BAM and VCF files in one directory | Coverage QC, CNV, annotation, and optional indel calling |
+
+`mrd_flt3` accepts FASTQ, BAM, or combined BAM/VCF input; VCF-only input is rejected because indel calling requires BAMs. SNV calling and standard variant annotation remain skipped for every supported entry point.
 
 Run ID selection is resolved in this order:
 
@@ -137,11 +146,77 @@ nextflow run main.nf \
 
 Use `--panel t_lymphoid` for the sister T-lymphoid workflow.
 
+### 6. Mixed-panel run from a sample assignment file
+
+Pass a tab-separated file to `--panel` together with `--reads_dir`:
+
+```bash
+nextflow run main.nf \
+  --panel /path/to/panels.tsv \
+  --reads_dir /path/to/fastqs \
+  --run_id mixed_run_001 \
+  --cpus 16
+```
+
+If `--panel` is omitted, VarFlow searches the input directory and then its parents for a file ending in `_Beladungstabelle.txt`. The nearest directory with matches must contain exactly one such file; no match or multiple matches produce an error asking for an explicit `--panel`. The discovered table uses the same `Sample_ID`/`Panel` format and validation as an explicitly supplied table, and requires `--reads_dir`. For example:
+
+```bash
+nextflow run main.nf --reads_dir /path/to/fastqs --run_id mixed_run_001 --cpus 16
+```
+
+An explicit panel name or table path always takes precedence, including values set in Nextflow configuration. Invalid or empty explicit values do not trigger automatic discovery. The selected automatic path is logged at startup.
+
+For example, `panels.tsv` can contain:
+
+```tsv
+Sample_ID	Panel
+24-5352	B-Ly
+24-5457	B-Ly
+23-0510	EGP
+23-0573	EGP
+```
+
+The header must contain `Sample_ID` and `Panel`, in either order; extra columns are allowed. Panel names are case-insensitive. `B-Ly` maps to `b_lymphoid`, `T-Ly` maps to `t_lymphoid`, and `FLT3-ITD` maps to `mrd_flt3`. `EGP` is the standard name for Einzel-Gen-Panel; VarFlow passes `reste_panel` to SNV calling, coverage QC, and annotation, and `EGP` to CNV analysis. The legacy name `reste_panel` is also accepted. These names and aliases work with a direct `--panel` argument too.
+
+VarFlow groups the listed samples by panel and creates a separate `reads_<panel>` input folder in the Nextflow work directory. Each group starts at `ngs_dna_align` and uses its own panel defaults throughout the workflow. Files are copied into the group folder using filesystem reflinks when available; source FASTQs remain untouched. Each group publishes into `<run_output>/<panel>/`, with a run ID of `<run_id>.<panel>`.
+
+FASTQs are discovered recursively under `--reads_dir`. Their filenames must start with the exact sample ID followed by `_`, and use the aligner's paired naming convention, such as `24-5352_S1_L001_R1_001.fastq.gz` and `24-5352_S1_L001_R2_001.fastq.gz` (`.fq.gz` is also supported). All lanes are included. Unlisted samples are excluded. Missing samples or mates, ambiguous sample matches, duplicate filenames within a panel, unknown panels, and conflicting assignments stop the run before analysis. Repeated identical assignments are ignored.
+
+Assignment-file mode requires FASTQ input; the other input entry points continue to accept a single panel name. If no run ID can be inferred, a mixed-panel run uses a default such as `panels_hg38_r123456`.
+
+For coverage QC appendix reports, VarFlow also searches the input directory and then its parents for filenames containing `_MolID-AuftragID-PanelID`. It uses all matches from the nearest directory containing any and passes them explicitly to `panel_cov_qc` via `--panel_assignments`. These files must be tab-separated, with a header and `MolID`, `AuftragID`, and `PanelID` as their first three columns. Multiple files are merged into one temporary TSV; identical assignments across files are deduplicated, and conflicting assignments for the same MolID stop the QC task. Each panel group receives the same assignments. If no file is found, the option is omitted. This report metadata is separate from the `Sample_ID`/`Panel` table supplied to `--panel`.
+
+VarFlow searches independently for files ending in `_VorbekannteVarianten.txt` using the same input-directory-to-parent order. Files from the nearest directory with matches are staged for both SNV and indel annotation and passed to `panel-var-annotate` via `--voi`, including each panel group in mixed runs. A single file is passed directly; multiple files are combined into a temporary TSV in filename order, preserving all requested variants. If none is found, `--voi` is omitted. This also works with BAM and VCF input directories.
+
+To select a file directly, pass `--voi /path/to/variants_of_interest.tsv`. This file takes precedence over automatic discovery, regardless of its filename, and is staged for both SNV and indel annotation in every panel group. Relative paths resolve from the launch directory. A missing or invalid file stops the run.
+
+The variants-of-interest TSV must have the headers `MOLGEN_Nr`, `Gen`, `Transkript_ID`, `Chr`, `Pos`, `CDS-Position`, and `Protein-Position`, in any order. Surrounding whitespace in headers and values is ignored, including a header written as `Gen `. Additional columns are ignored. `MOLGEN_Nr` identifies the sample in the VCF filename. `Chr`, `Pos`, and `Protein-Position` values may be empty. Files can use UTF-8 or UTF-16/UTF-32 with a BOM. For example:
+
+```tsv
+MOLGEN_Nr	Gen	Transkript_ID	Chr	Pos	CDS-Position	Protein-Position
+sample1	FLT3	NM_004119.3	13	28034116	c.1802_1803insTAGAGAATATGAATATGATCT	p.(Arg595_Leu601dup)
+control	FLT3	NM_004119.3			wildtyp
+sample2	FLT3	NM_004119.3			300 bp ITD (nur aus Datenblatt bekannt - keine Koordinaten)
+```
+
+VarFlow preserves all seven columns and all rows when merging, including wild-type entries and free-text descriptions. In `panel_var_annotate`, `wildtyp` (also `wildtype`, `wild-type`, or `WT`, case-insensitive) means no requested variant. Other descriptions without a `c.` coding change are retained as notes that cannot be matched automatically. For `c.` coding changes, `Transkript_ID` must contain an `NM_` accession; chromosome and position are metadata and do not determine allele matches. The annotator requires nonempty `MOLGEN_Nr`, `Gen`, and `CDS-Position` values; transcripts may be empty for wild-type and descriptive rows.
+
+### 7. FLT3 MRD indel analysis from BAMs
+
+```bash
+nextflow run main.nf \
+  --panel mrd_flt3 \
+  --bams_dir /path/to/bams \
+  --assembly hg38 \
+  --vep_cache "$HOME/.vep" \
+  --cpus 4
+```
+
 ## Parameters
 
 ### Required in normal use
 
-- `--panel`: one of `wes_panel`, `lymphom`, `myeloid`, `b_lymphoid`, `t_lymphoid`, or `mrd`
+- `--panel`: `wes`, `wes_panel`, `lymphom`, `myeloid`, `b_lymphoid`, `t_lymphoid`, `mrd`, `mrd_flt3` (alias `FLT3-ITD`), `EGP`, or a TSV file with `Sample_ID` and `Panel` columns. May be omitted to discover one `*_Beladungstabelle.txt` in the input directory or its parents.
 - One input directory option: `--reads_dir`, `--bams_dir`, `--vcfs_dir`, or `--bam_vcf_dir`
 
 ### Frequently used
@@ -150,6 +225,7 @@ Use `--panel t_lymphoid` for the sister T-lymphoid workflow.
 | --- | --- | --- |
 | `--run_id` | Explicit run identifier | Auto-resolved |
 | `--assembly` | Reference genome | `hg38` |
+| `--voi` | Variants-of-interest TSV for SNV and indel annotation; overrides automatic discovery | Auto-discovered |
 | `--vep_cache` | Local VEP cache path mounted into annotation container | `$HOME/.vep` |
 | `--cpus` | CPUs per process | `4` |
 | `--samplesheet` | Try to infer run ID from `SampleSheet.csv` in the input directory or its direct parent | `true` |
@@ -159,9 +235,9 @@ Use `--panel t_lymphoid` for the sister T-lymphoid workflow.
 | Parameter | Meaning | Default |
 | --- | --- | --- |
 | `--mincov` | Minimum coverage threshold | Panel-dependent |
-| `--lowcov` | Low coverage threshold for coverage QC | `100` for `wes_panel`; unset for other panels unless provided |
+| `--lowcov` | Low coverage threshold for coverage QC | `100` for `wes` and `wes_panel`; unset for other panels unless provided |
 | `--minvaf` | Minimum variant allele frequency threshold | Panel-dependent |
-| `--minvad` | Minimum variant allele depth threshold | `10` for `wes_panel` and amplicon panels, `30` for `mrd` |
+| `--minvad` | Minimum variant allele depth threshold | `10` for `wes`, `wes_panel`, and amplicon panels, `30` for `mrd`, `200` for `mrd_flt3` indel annotation |
 
 ### Optional behavior switches
 
@@ -169,11 +245,15 @@ Use `--panel t_lymphoid` for the sister T-lymphoid workflow.
 | --- | --- |
 | `--skip_covqc` | Skip coverage QC |
 | `--skip_cnv` | Skip CNV analysis |
-| `--skip_indel` | Skip indel calling and indel annotation for amplicon panels |
-| `--dedup_mode` | Override alignment deduplication mode |
+| `--skip_indel` | Skip indel calling and indel annotation for amplicon panels and `mrd_flt3` |
+| `--skip_dedup` | Force `--markdup none` in alignment for all panels, overriding panel defaults and `--dedup_mode` (default: `false`). UMI extraction remains independent. |
+| `--dedup_mode` | Override alignment deduplication mode (`umi`, `simple`, or `none`); `--skip_dedup` takes precedence |
 | `--skip_trim` | Pass through to alignment step |
-| `--extract_umis` | Control UMI extraction for `b_lymphoid`, `t_lymphoid`, and `mrd` (default: `true`; use `--extract_umis false` to disable) |
+| `--skip_primer_clip` | Pass `--skip_primer_clip` to `ngs_dna_align` to skip primer validation and clipping (default: `false`); applies to every panel group in a panel TSV run. For `mrd` only, also passes `--no_primer_clip` to `ngs_snv_call` |
+| `--extract_umis` | Control UMI extraction for `b_lymphoid`, `t_lymphoid`, `EGP`, `mrd`, and `mrd_flt3` (default: `true`; use `--extract_umis false` to disable) |
 | `--help` | Print workflow help |
+
+For example, `--panel mrd --reads_dir FASTQ_folder --skip_dedup` skips deduplication while still extracting UMIs. This also applies to `b_lymphoid`, `t_lymphoid`, and `EGP`; the explicit `--extract_umis false` override remains available. In a panel TSV run, `--skip_dedup` applies to every panel group.
 
 ## Outputs
 
@@ -194,19 +274,32 @@ varflow.<run_id>.<date>/
 ├── panel_cov_qc.<run_id>/
 ├── panel_cnv_analysis.<run_id>/
 ├── panel_var_annotate.<run_id>/
-├── panel_indel_call.<run_id>/                  # amplicon panels only
-├── panel_var_annotate.indel.<run_id>/          # amplicon panels only
+├── panel_indel_call.<run_id>/                  # amplicon panels and mrd_flt3
+├── panel_var_annotate.indel.<run_id>/          # amplicon panels and mrd_flt3
 └── varflow_log_file.<run_id>.txt
 ```
 
 The exact set of folders depends on the selected panel, entry point, and skip flags.
+
+For assignment-file runs, analysis folders are grouped under panel subdirectories:
+
+```text
+varflow.<run_id>.<date>/
+├── b_lymphoid/
+│   ├── ngs_dna_align.<run_id>.b_lymphoid/
+│   └── ...
+├── EGP/
+│   ├── ngs_dna_align.<run_id>.EGP/
+│   └── ...
+└── varflow_log_file.<run_id>.txt
+```
 
 ## Operational Notes
 
 - `workDir` is configured as `$HOME/nf-work`
 - Docker is enabled by default in `nextflow.config`
 - Published outputs are copied, not symlinked
-- The pipeline writes a log file containing the VarFlow version, Nextflow version, run timestamp, run ID, and module versions
+- After analysis completes, the pipeline writes `varflow_log_file.<run_id>.txt` with the VarFlow version, Nextflow version, run timestamp, run ID, launch command as recorded by Nextflow, and resolved panel names. It lists versions only for analysis modules that produced results in this run (including cached results on resume), plus the modules used for each panel. Skipped modules and modules excluded by the panel or input type are omitted; indel annotation is listed separately as `panel_var_annotate_indel`.
 
 ## Help and Cleanup
 
@@ -223,6 +316,8 @@ nextflow clean -f
 ```
 
 ## Development
+
+Run workflow routing checks with `python3 -m unittest discover -s tests -v`. These execute Nextflow with mock analysis commands to check sample isolation, panel-specific arguments, skip flags, and existing input entry points without Docker or reference data. Run the table/FASTQ validation checks with `groovy -cp lib tests/panel_assignments.groovy` (or use `groovy.ui.GroovyMain` from the installed Nextflow JAR).
 
 Before opening a pull request:
 
