@@ -1,21 +1,25 @@
 # Changelog
 
-## [2.0.2] - 20.11.2026
+## [2.0.2] - 13.12.2026
 ### Hinzugefügt
-- Panel `wes` mit denselben Alignment-, Coverage-QC- und Annotationseinstellungen wie `wes_panel` ergänzt; SNV-Calling, Coverage-QC (v1.0.14) und Annotation erhalten `wes`, CNV wird bis zur Unterstützung übersprungen.
+- Panel `wes` mit denselben Alignment-, Coverage-QC- und Annotationseinstellungen wie `wes_panel` ergänzt; SNV-Calling, Coverage-QC (v1.0.15) und Annotation erhalten `wes`, CNV wird bis zur Unterstützung übersprungen.
 - Kombi-Läufe über eine TSV-Zuordnung mit getrennten Parametern und Ausgabeordnern; automatische Erkennung von Beladungstabellen.
 - Neue Panels `t_lymphoid` (UMI-basierte SNV-/Indel-Analyse mit CNV) und `EGP` (bisher `reste_panel`) sowie `mrd_flt3` für FLT3-ITD-Indel-Analysen.
 - Vorbekannte Varianten für SNV- und Indel-Annotation: automatische Dateisuche oder `--voi`, einschließlich Zusammenführen mehrerer TSVs und Erhalt von Wildtyp- und Freitext-Zeilen.
 - `--skip_primer_clip` ergänzt; `--skip_dedup` deaktiviert die Deduplikation zuverlässig für alle Panels.
 ### Geändert
 - `panel_var_annotate` für SNV- und Indel-Annotation auf 1.0.10 aktualisiert; `mrd_flt3` verwendet standardmäßig `minvaf=0.003` und `minvad=200`.
+- SNV- und Indel-Annotation verwenden standardmäßig den integrierten VEP-Cache. `--vep_cache` kann weiterhin einen lokalen Cache auswählen.
+- Spaltenüberschriften in Beladungstabellen, QC-Zuordnungen und vorbekannten Varianten werden vereinheitlicht. Eindeutige Tippfehler werden korrigiert.
+- SNV- und Indel-Annotation filtern vor der Annotation bei 1 % VAF. Für `mrd` gilt bei der SNV-Annotation weiterhin 0,2 %; `mrd_flt3` und `tkd` sind von der neuen Schwelle ausgenommen.
 - Run-Logdatei um Startbefehl, Panels und tatsächlich verwendete Modulversionen erweitert, einschließlich wiederverwendeter Ergebnisse bei `-resume`.
 ### Behoben
 - CNV-Analyse für `t_lymphoid` und Übergabe der Panel-Zuordnungen an Coverage-QC korrigiert, auch in gemischten Läufen bzw. bei verlinkten Alignment-Verzeichnissen.
+- GRCh38-abhängige QC- und CNV-Schritte werden vor dem Start geprüft. Die Ausgabe ins Ergebnisverzeichnis funktioniert auch mit Nextflow 25.10.0.
 ### Modul-Versionen
-  - `ngs_dna_align`: 1.0.1
-  - `ngs_snv_call`: 1.0.2
-  - `panel_cov_qc`: 1.0.14
+  - `ngs_dna_align`: 1.0.2
+  - `ngs_snv_call`: 1.0.3
+  - `panel_cov_qc`: 1.0.15
   - `panel_cnv_analysis`: 1.0.11
   - `panel_indel_call`: 1.0.3
   - `panel_var_annotate`: 1.0.10

@@ -4,10 +4,17 @@ nextflow.enable.dsl = 2
 process panel_var_annotate_indel {
   tag "${run_id}"
   container 'ghcr.io/mvz-hp/panel_var_annotate:1.0.10'
-  containerOptions "--entrypoint \"\" --volume ${params.vep_cache}:/vep"
+  containerOptions {
+    if (!params.vep_cache) {
+      return '--entrypoint ""'
+    }
+    def cache = file(params.vep_cache, glob: false)
+    def mount = "${cache}:/vep".replace("'", "'\\''")
+    "--entrypoint \"\" --volume '${mount}'"
+  }
   cpus params.cpus
 
-  publishDir { publish_dir }, mode: 'copy', overwrite: true
+  publishDir path: { publish_dir }, mode: 'copy', overwrite: true
 
   input:
     tuple path(snv_dir), path(voi_files), val(panel), val(run_id), val(publish_dir)
@@ -28,32 +35,34 @@ process panel_var_annotate_indel {
           .findAll { threshold -> threshold[1] != null }
           .collect { threshold -> "${threshold[0]} ${threshold[1]}" }.join(' ')
       : "-m ${mincov} -f ${minvaf} -r ${minvad}"
+    def af_th_hard = panel in ['mrd', 'mrd_flt3', 'tkd'] ? '' : '--af_th_hard 1.0'
 
+    def vep_cache_arg = params.vep_cache ? '-d /vep' : ''
     def voi = voi_files instanceof Collection ? voi_files : [voi_files]
     def shellQuote = { value -> "'" + value.toString().replace("'", "'\\''") + "'" }
     def voi_arg = ''
-    def merge_voi = ''
-    if (voi.size() == 1) {
-      voi_arg = "--voi ${shellQuote.call('./' + voi[0].toString())}"
-    } else if (voi.size() > 1) {
-      def merger = file("${moduleDir}/../panel_var_annotate/merge_variants_of_interest.py").text
-      merge_voi = """python3 - ${voi.collect(shellQuote).join(' ')} <<'PY'
-${merger}
+    def prepare_voi = ''
+    if (voi) {
+      def cleaner = file("${moduleDir}/../../lib/metadata_tables.py").text
+      prepare_voi = """metadata_dir=\$(mktemp -d .varflow-metadata.XXXXXXXX)
+python3 - voi "\$metadata_dir/variants_of_interest.tsv" ${voi.collect(shellQuote).join(' ')} <<'PY'
+${cleaner}
 PY
 """
-      voi_arg = '--voi variants_of_interest.merged.tsv'
+      voi_arg = '--voi "$metadata_dir/variants_of_interest.tsv"'
     }
 
     """
-    ${merge_voi}
+    ${prepare_voi}
     panel-var-annotate \
       -i ${snv_dir} \
       -a ${params.assembly} \
       -p ${panel == 'EGP' ? 'reste_panel' : panel} \
       ${threshold_args} \
-      -d /vep \
+      ${vep_cache_arg} \
       ${voi_arg} \
       -c ${task.cpus} \
+      ${af_th_hard} \
       --run_id indel.${run_id} \
       --no_date \
       -o \$PWD

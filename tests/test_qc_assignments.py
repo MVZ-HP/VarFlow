@@ -5,8 +5,7 @@ import tempfile
 import unittest
 
 spec = importlib.util.spec_from_file_location(
-    'merge_panel_assignments',
-    Path(__file__).resolve().parents[1] / 'modules/panel_cov_qc/merge_panel_assignments.py')
+    'metadata_tables', Path(__file__).resolve().parents[1] / 'lib/metadata_tables.py')
 merger = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(merger)
 
@@ -19,10 +18,11 @@ class QCAssignmentTests(unittest.TestCase):
             encodings = ['utf-8-sig', 'utf-16', 'utf-16-le', 'utf-16-be', 'latin-1']
             for number, encoding in enumerate(encodings):
                 path = root / f'{number}.tsv'
-                # Include duplicate metadata, CRLF, padding, and literal quotes.
-                content = ('MolID\tAuftragID\tPanelID\r\n'
-                           ' shared \t ORDER-S \t AML \r\n'
-                           f'sample{number}\tORDER-{number}\tPanel "Prüfung"\r\n')
+                # Include reordered and misspelled columns, padding, and literal quotes.
+                dash = '-' if encoding == 'latin-1' else '–'
+                content = (f'panEl_iD\tExtra\t MOL{dash}ID \t AUFTRGA ID \r\n'
+                           ' AML \t ignored \t shared \t ORDER-S \r\n'
+                           f'Panel "Prüfung"\textra\tsample{number}\tORDER-{number}\r\n')
                 path.write_bytes(content.encode(encoding))
                 sources.append(path)
             before = [path.read_bytes() for path in sources]
@@ -44,3 +44,12 @@ class QCAssignmentTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "Conflicting panel assignments for sample 'sample1'"):
                     merger.merge_assignments([first, second], output)
                 self.assertFalse(output.exists())
+
+    def test_ambiguous_typo_candidates_fail(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / 'assignments.txt'
+            source.write_text('Molid\tAuftragID\tPanel_I\tPannel-ID\nsample1\tORDER-1\tAML\tTP53\n')
+            output = source.with_suffix('.tsv')
+            with self.assertRaisesRegex(ValueError, 'ambiguous columns for PanelID'):
+                merger.merge_assignments([source], output)
+            self.assertFalse(output.exists())

@@ -7,8 +7,7 @@ import tempfile
 import unittest
 
 spec = importlib.util.spec_from_file_location(
-    'merge_variants_of_interest',
-    Path(__file__).resolve().parents[1] / 'modules/panel_var_annotate/merge_variants_of_interest.py')
+    'metadata_tables', Path(__file__).resolve().parents[1] / 'lib/metadata_tables.py')
 merger = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(merger)
 
@@ -23,7 +22,7 @@ class VOIFileTests(unittest.TestCase):
             sources, expected = [], []
             for number, (encoding, bom) in enumerate(encodings):
                 path = root / f'{number}.txt'
-                content = (' Gen \t MOLGEN_Nr \tTranskript_ID\tProtein-Position\tCDS-Position\tPos\tChr\tNote\r\n'
+                content = (' Gne \t MOLGEN Nr \ttranskipt-id\tProtein_Position\tCDS-POSITION\tPOSS\tchr\tNote\r\n'
                            f' TP53 \t MÜ_01 \tNM_000546.6\t\tc.{number + 1}G>A\t7674220\t17\tignored\r\n'
                            '\r\n\t\t\t\t\t\t\t\r\n')
                 path.write_bytes(bom + content.encode(encoding))
@@ -33,14 +32,14 @@ class VOIFileTests(unittest.TestCase):
             output = root / 'merged.tsv'
             merger.merge_variants(list(reversed(sources)), output)
             with output.open() as handle:
-                self.assertEqual(list(csv.reader(handle, delimiter='\t')), [list(merger.COLUMNS), *expected])
+                self.assertEqual(list(csv.reader(handle, delimiter='\t')), [list(merger.VOI_COLUMNS), *expected])
             self.assertEqual([path.read_bytes() for path in sources], before)
 
     def test_voi_preserves_flt3_coordinates_wildtype_and_descriptions(self):
         fixture = Path(__file__).parent / 'fixtures/variants_of_interest.tsv'
         with fixture.open() as handle:
             rows = list(csv.reader(handle, delimiter='\t'))
-        self.assertEqual([name.strip() for name in rows[0]], list(merger.COLUMNS))
+        self.assertEqual([name.strip() for name in rows[0]], list(merger.VOI_COLUMNS))
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             sources = []
@@ -54,11 +53,12 @@ class VOIFileTests(unittest.TestCase):
             output = root / 'merged.tsv'
             merger.merge_variants(sources, output)
             with output.open() as handle:
-                self.assertEqual(list(csv.reader(handle, delimiter='\t')), [list(merger.COLUMNS), *rows[1:]])
+                self.assertEqual(list(csv.reader(handle, delimiter='\t')), [list(merger.VOI_COLUMNS), *rows[1:]])
 
     def test_voi_rejects_malformed_exports_before_writing(self):
-        header = '\t'.join(merger.COLUMNS) + '\n'
+        header = '\t'.join(merger.VOI_COLUMNS) + '\n'
         cases = [(b'MOLGEN_Nr\tGen\n', 'missing required columns'),
+                 (header.replace('Gen\t', 'Gen\tGEN\t').encode(), 'ambiguous columns for Gen'),
                  ((header + 'sample\tTP53\tNM_000546.6\t17\t7674220\tc.1G>A\t\textra\n').encode(), 'more fields'),
                  (b'\xffinvalid', 'invalid VOI encoding'),
                  (codecs.BOM_UTF16_LE + b'P', 'invalid VOI encoding')]
@@ -70,3 +70,12 @@ class VOIFileTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, message):
                     merger.merge_variants([source], output)
                 self.assertFalse(output.exists())
+
+    def test_voi_fills_in_optional_coordinate_columns(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / 'voi.txt'
+            source.write_text('Molgen Nr\tGEN\tTranskript-ID\tCDS_POSITION\tProtein_Position\n'
+                              'sample\tFLT3\t\twildtyp\t\n')
+            output = source.with_suffix('.tsv')
+            merger.merge_variants([source], output)
+            self.assertEqual(output.read_text(), '\t'.join(merger.VOI_COLUMNS) + '\nsample\tFLT3\t\t\t\twildtyp\t\n')

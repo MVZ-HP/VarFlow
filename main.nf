@@ -69,7 +69,7 @@ workflow {
         --minvaf      <min_variant_allele_frequency> \\
         --minvad      <min_variant_allele_depth> \\
         --voi         <variants_of_interest.tsv> \\
-        --vep_cache   <path_to_vep_cache> \\
+        [--vep_cache  <path_to_vep_cache>] \\
         --skip_primer_clip (skip primer validation and clipping) \\
         --skip_dedup  (skip deduplication; retain panel UMI extraction) \\
         --skip_covqc  (skip coverage QC) \\
@@ -95,7 +95,7 @@ workflow {
       --minvaf      Minimum variant allele frequency. MRD default: 0.2.
       --minvad      Minimum variant allele depth. MRD default: 30; mrd_flt3 indel annotation: 200.
       --voi         Variants-of-interest TSV for SNV and indel annotation; overrides automatic discovery.
-      --vep_cache   Local VEP cache directory. Default: \$HOME/.vep.
+      --vep_cache   Optional host VEP cache directory. Defaults to the cache bundled in the annotation image.
       --skip_primer_clip Skip primer validation and clipping in alignment; also disable primer clipping in MRD SNV calling. Default: false.
       --skip_dedup  Force --markdup none in alignment, overriding panel defaults and --dedup_mode. Default: false.
                     UMI extraction remains enabled for mrd, mrd_flt3, b_lymphoid, t_lymphoid, and EGP unless --extract_umis false.
@@ -167,6 +167,20 @@ workflow {
       error e.message
     }
   }
+  def skipCoverageQc = params.skip_covqc.toString().toBoolean()
+  def skipCnv = params.skip_cnv.toString().toBoolean()
+  def cnvPanels = ['wes_panel', 'lymphom', 'myeloid', 'b_lymphoid', 't_lymphoid', 'EGP']
+  if( !params.vcfs_dir && params.assembly.toString().toLowerCase(Locale.ROOT) in ['hg19', 'grch37'] ) {
+    def panels = groupedRun ? groupedReads.keySet() : [selectedPanel]
+    if( !skipCoverageQc && 'wes' in panels ) {
+      error "Coverage QC for wes requires GRCh38. Use --assembly hg38 or --skip_covqc."
+    }
+    def cnvPanelsWithoutReference = panels.findAll { it in cnvPanels && it != 'wes_panel' }
+    if( !skipCnv && cnvPanelsWithoutReference ) {
+      error "CNV analysis for ${cnvPanelsWithoutReference.join(', ')} requires GRCh38 with the bundled in-house reference. Use --assembly hg38 or --skip_cnv."
+    }
+  }
+
   panel_assignment_files_ch = channel.value( findInputFiles(chosenFolder, { name ->
     name.contains('_MolID-AuftragID-PanelID')
   }) )
@@ -247,7 +261,7 @@ workflow {
   // VCF-only inputs have no BAM-dependent analyses.
   def barrier_builder = channel.empty().mix(ann_out.map { true })
   if( !params.vcfs_dir ) {
-    if( !params.skip_covqc.toString().toBoolean() ) {
+    if( !skipCoverageQc ) {
       cov_input_ch = bam_ch.combine(panel_assignment_files_ch).map { values ->
         def assignmentFiles = values.size() > 4 ? values[4..-1] : []
         tuple(values[0], assignmentFiles, values[1], values[2], values[3])
@@ -256,9 +270,9 @@ workflow {
       module_usage = module_usage.mix(cov_out.map { _dir, panel, _run_id, _publish_dir -> tuple('panel_cov_qc', panel) })
       barrier_builder = barrier_builder.mix(cov_out.map { true })
     }
-    if( !params.skip_cnv.toString().toBoolean() ) {
+    if( !skipCnv ) {
       cnv_input_ch = bam_ch.filter { _dir, panel, _run_id, _publish_dir ->
-        panel in ['wes_panel', 'lymphom', 'myeloid', 'b_lymphoid', 't_lymphoid', 'EGP']
+        panel in cnvPanels
       }
       cnv_out = panel_cnv_analysis(cnv_input_ch)
       module_usage = module_usage.mix(cnv_out.map { _dir, panel, _run_id, _publish_dir -> tuple('panel_cnv_analysis', panel) })
@@ -288,7 +302,7 @@ workflow {
   def module_versions = [
     ngs_dna_align            : '1.0.2',
     ngs_snv_call             : '1.0.3',
-    panel_cov_qc             : '1.0.14',
+    panel_cov_qc             : '1.0.15',
     panel_cnv_analysis       : '1.0.11',
     panel_var_annotate       : '1.0.10',
     panel_indel_call         : '1.0.3',

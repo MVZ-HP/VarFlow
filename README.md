@@ -37,11 +37,11 @@ Additional panel-dependent behavior in alignment:
 - `b_lymphoid`, `t_lymphoid`, and `EGP`: default to `dedup_mode=umi` and UMI extraction; UMI extraction can be disabled with `--extract_umis false`
 - `mrd` and `mrd_flt3`: default to `dedup_mode=umi`, UMI extraction, and indel-friendly alignment; UMI extraction can be disabled with `--extract_umis false`
 
-`wes` is passed unchanged to `ngs_snv_call`, `panel_cov_qc` (v1.0.14), and `panel_var_annotate`. It uses the same alignment options, coverage QC defaults (`mincov=200`, `lowcov=100`), and annotation thresholds as `wes_panel`, including user overrides. Coverage QC runs for FASTQ, BAM, and combined BAM/VCF inputs unless `--skip_covqc` is set. CNV is skipped until supported; indel analysis is also omitted. `wes` is accepted in panel assignment TSVs and retained in output paths and run logs.
+`wes` is passed unchanged to `ngs_snv_call`, `panel_cov_qc` (v1.0.15), and `panel_var_annotate`. It uses the same alignment options, coverage QC defaults (`mincov=200`, `lowcov=100`), and annotation thresholds as `wes_panel`, including user overrides. Coverage QC runs for FASTQ, BAM, and combined BAM/VCF inputs unless `--skip_covqc` is set. CNV is skipped until supported; indel analysis is also omitted. `wes` is accepted in panel assignment TSVs and retained in output paths and run logs.
 
 `mrd_flt3` runs alignment, coverage QC (using panel `mrd_flt3` with `mincov=2500000`), `panel_indel_call`, and `panel_var_annotate_indel` (using panel `mrd_flt3`). Indel annotation defaults to `minvaf=0.003` (`-f 0.003`) and `minvad=200` (`-r 200`); `mincov` uses the container's panel default. Explicit `--mincov`, `--minvaf`, or `--minvad` values override these defaults. These annotation overrides do not change the caller's fixed `-f 0.00003 -s 3` arguments.
 
-MRD SNV calling disables pre-realignment. MRD annotation excludes `weak_evidence` calls by default and passes `--af_th_hard 0.2` to `panel_var_annotate` only; `panel_var_annotate_indel` does not receive this option.
+VarFlow passes `--af_th_hard 1.0` to SNV and indel annotation for `wes`, `wes_panel`, `lymphom`, `myeloid`, `b_lymphoid`, `t_lymphoid`, and `EGP` wherever those steps run. This applies a 1% VAF filter before annotation. The `mrd` SNV annotation uses `--af_th_hard 0.2` and excludes `weak_evidence` calls. `mrd_flt3` indel annotation omits the hard VAF filter. MRD SNV calling disables pre-realignment.
 
 ## Supported Input Entry Points
 
@@ -56,6 +56,8 @@ Exactly one of the following input options must be provided:
 
 `mrd_flt3` accepts FASTQ, BAM, or combined BAM/VCF input; VCF-only input is rejected because indel calling requires BAMs. SNV calling and standard variant annotation remain skipped for every supported entry point.
 
+Coverage QC for `wes` requires GRCh38. Of the bundled in-house CNV references, only `wes_panel` supports GRCh37. For a GRCh37 run, use `--skip_covqc` or `--skip_cnv` to exclude a step whose resources require GRCh38.
+
 Run ID selection is resolved in this order:
 
 1. `--run_id` if explicitly supplied
@@ -64,10 +66,11 @@ Run ID selection is resolved in this order:
 
 ## Requirements
 
-- Java 8 or newer
+- A [Java runtime supported by your Nextflow version](https://www.nextflow.io/docs/stable/install.html)
 - Nextflow `24.10.0` or newer
 - Docker
-- Local VEP cache directory for annotation, defaulting to `$HOME/.vep`
+
+SNV and indel annotation use the VEP cache bundled in the annotation image by default.
 
 ## Installation
 
@@ -93,7 +96,6 @@ nextflow run main.nf \
   --reads_dir /path/to/fastqs \
   --run_id WES_run_001 \
   --assembly hg38 \
-  --vep_cache "$HOME/.vep" \
   --cpus 16
 ```
 
@@ -116,8 +118,7 @@ nextflow run main.nf \
 nextflow run main.nf \
   -profile docker \
   --panel wes_panel \
-  --vcfs_dir /path/to/vcfs \
-  --vep_cache "$HOME/.vep"
+  --vcfs_dir /path/to/vcfs
 ```
 
 ### 4. MRD-oriented run from FASTQs
@@ -140,7 +141,6 @@ nextflow run main.nf \
   --reads_dir /path/to/fastqs \
   --run_id BLY_run_001 \
   --assembly hg38 \
-  --vep_cache "$HOME/.vep" \
   --cpus 16
 ```
 
@@ -178,19 +178,21 @@ Sample_ID	Panel
 
 The header must contain `Sample_ID` and `Panel`, in either order; extra columns are allowed. Panel names are case-insensitive. `B-Ly` maps to `b_lymphoid`, `T-Ly` maps to `t_lymphoid`, and `FLT3-ITD` maps to `mrd_flt3`. `EGP` is the standard name for Einzel-Gen-Panel; VarFlow passes `reste_panel` to SNV calling, coverage QC, and annotation, and `EGP` to CNV analysis. The legacy name `reste_panel` is also accepted. These names and aliases work with a direct `--panel` argument too.
 
+For loading tables, QC assignments, and variants-of-interest tables, VarFlow ignores case, whitespace, dashes, and underscores in column titles. It corrects a single missing, extra, or wrong character, or a pair of swapped adjacent characters, when the match is unambiguous. For example, ` sample-id ` and `Pnael` resolve to `Sample_ID` and `Panel`. Duplicate or ambiguous matches and missing required columns produce an error identifying the file.
+
 VarFlow groups the listed samples by panel and creates a separate `reads_<panel>` input folder in the Nextflow work directory. Each group starts at `ngs_dna_align` and uses its own panel defaults throughout the workflow. Files are copied into the group folder using filesystem reflinks when available; source FASTQs remain untouched. Each group publishes into `<run_output>/<panel>/`, with a run ID of `<run_id>.<panel>`.
 
 FASTQs are discovered recursively under `--reads_dir`. Their filenames must start with the exact sample ID followed by `_`, and use the aligner's paired naming convention, such as `24-5352_S1_L001_R1_001.fastq.gz` and `24-5352_S1_L001_R2_001.fastq.gz` (`.fq.gz` is also supported). All lanes are included. Unlisted samples are excluded. Missing samples or mates, ambiguous sample matches, duplicate filenames within a panel, unknown panels, and conflicting assignments stop the run before analysis. Repeated identical assignments are ignored.
 
 Assignment-file mode requires FASTQ input; the other input entry points continue to accept a single panel name. If no run ID can be inferred, a mixed-panel run uses a default such as `panels_hg38_r123456`.
 
-For coverage QC appendix reports, VarFlow also searches the input directory and then its parents for filenames containing `_MolID-AuftragID-PanelID`. It uses all matches from the nearest directory containing any and passes them explicitly to `panel_cov_qc` via `--panel_assignments`. These files must be tab-separated, with a header and `MolID`, `AuftragID`, and `PanelID` as their first three columns. Multiple files are merged into one temporary TSV; identical assignments across files are deduplicated, and conflicting assignments for the same MolID stop the QC task. Each panel group receives the same assignments. If no file is found, the option is omitted. This report metadata is separate from the `Sample_ID`/`Panel` table supplied to `--panel`.
+For coverage QC appendix reports, VarFlow also searches the input directory and then its parents for filenames containing `_MolID-AuftragID-PanelID`. It uses all matches from the nearest directory containing any. These files must be tab-separated, with `MolID`, `AuftragID`, and `PanelID` columns in any order. VarFlow writes the assignments in that order to a temporary TSV for `panel_cov_qc` via `--panel_assignments`. Identical assignments across files are deduplicated, and conflicting assignments for the same MolID stop the QC task. Each panel group receives the same assignments. If no file is found, the option is omitted. This report metadata is separate from the `Sample_ID`/`Panel` table supplied to `--panel`.
 
-VarFlow searches independently for files ending in `_VorbekannteVarianten.txt` using the same input-directory-to-parent order. Files from the nearest directory with matches are staged for both SNV and indel annotation and passed to `panel-var-annotate` via `--voi`, including each panel group in mixed runs. A single file is passed directly; multiple files are combined into a temporary TSV in filename order, preserving all requested variants. If none is found, `--voi` is omitted. This also works with BAM and VCF input directories.
+VarFlow searches independently for files ending in `_VorbekannteVarianten.txt` using the same input-directory-to-parent order. Files from the nearest directory with matches are cleaned and combined in filename order into a temporary TSV for `panel-var-annotate` via `--voi`. Both SNV and indel annotation use these files, including each panel group in mixed runs. If none is found, `--voi` is omitted. This also works with BAM and VCF input directories.
 
 To select a file directly, pass `--voi /path/to/variants_of_interest.tsv`. This file takes precedence over automatic discovery, regardless of its filename, and is staged for both SNV and indel annotation in every panel group. Relative paths resolve from the launch directory. A missing or invalid file stops the run.
 
-The variants-of-interest TSV must have the headers `MOLGEN_Nr`, `Gen`, `Transkript_ID`, `Chr`, `Pos`, `CDS-Position`, and `Protein-Position`, in any order. Surrounding whitespace in headers and values is ignored, including a header written as `Gen `. Additional columns are ignored. `MOLGEN_Nr` identifies the sample in the VCF filename. `Chr`, `Pos`, and `Protein-Position` values may be empty. Files can use UTF-8 or UTF-16/UTF-32 with a BOM. For example:
+The variants-of-interest TSV uses `MOLGEN_Nr`, `Gen`, `Transkript_ID`, `Chr`, `Pos`, `CDS-Position`, and `Protein-Position` in any order. The `Chr` and `Pos` columns are optional, and the `Protein-Position` value may be empty. `MOLGEN_Nr` identifies the sample in the VCF filename. Extra columns and surrounding whitespace in values are ignored. Files can use UTF-8 or UTF-16/UTF-32 with a BOM.
 
 ```tsv
 MOLGEN_Nr	Gen	Transkript_ID	Chr	Pos	CDS-Position	Protein-Position
@@ -208,7 +210,6 @@ nextflow run main.nf \
   --panel mrd_flt3 \
   --bams_dir /path/to/bams \
   --assembly hg38 \
-  --vep_cache "$HOME/.vep" \
   --cpus 4
 ```
 
@@ -226,7 +227,7 @@ nextflow run main.nf \
 | `--run_id` | Explicit run identifier | Auto-resolved |
 | `--assembly` | Reference genome | `hg38` |
 | `--voi` | Variants-of-interest TSV for SNV and indel annotation; overrides automatic discovery | Auto-discovered |
-| `--vep_cache` | Local VEP cache path mounted into annotation container | `$HOME/.vep` |
+| `--vep_cache` | Optional host VEP cache directory for SNV and indel annotation | Cache bundled in the annotation image |
 | `--cpus` | CPUs per process | `4` |
 | `--samplesheet` | Try to infer run ID from `SampleSheet.csv` in the input directory or its direct parent | `true` |
 

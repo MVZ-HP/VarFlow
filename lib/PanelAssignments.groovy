@@ -16,17 +16,48 @@ class PanelAssignments {
         return name
     }
 
+    private static String headerKey(String name) {
+        return name.toLowerCase(Locale.ROOT).replaceAll(/(?U)[\s_\p{Pd}\u2212]/, '')
+    }
+
+    private static boolean oneTypo(String left, String right) {
+        if (left.size() > right.size()) return oneTypo(right, left)
+        if (right.size() - left.size() > 1) return false
+
+        int index = 0
+        while (index < left.size() && left.charAt(index) == right.charAt(index)) index++
+        if (left.size() < right.size()) return left.substring(index) == right.substring(index + 1)
+        if (index == left.size()) return false
+        return left.substring(index + 1) == right.substring(index + 1) ||
+            (index + 1 < left.size() && left.charAt(index) == right.charAt(index + 1) &&
+                left.charAt(index + 1) == right.charAt(index) && left.substring(index + 2) == right.substring(index + 2))
+    }
+
+    private static int columnIndex(List<String> labels, String column, Path table) {
+        def keys = labels.collect { headerKey(it) }
+        def expected = headerKey(column)
+        def matches = keys.findIndexValues { it == expected }
+        if (!matches) {
+            matches = keys.findIndexValues { it && oneTypo(it, expected) }
+        }
+        if (matches.size() > 1) {
+            def candidates = matches.collect { "'${labels[it as int]}'" }
+            throw new IllegalArgumentException("${table}: ambiguous columns for ${column}: ${candidates.join(', ')}")
+        }
+        return matches ? matches[0] as int : -1
+    }
+
     static Map<String, List<String>> read(Path table) {
         def lines = Files.readAllLines(table)
         if (!lines) {
             throw new IllegalArgumentException("Panel assignment file is empty: ${table}")
         }
         def headers = lines[0].replaceFirst('^\uFEFF', '').split('\t', -1).collect { it.trim() }
-        if (headers.count('Sample_ID') != 1 || headers.count('Panel') != 1) {
+        int sampleColumn = columnIndex(headers, 'Sample_ID', table)
+        int panelColumn = columnIndex(headers, 'Panel', table)
+        if (sampleColumn < 0 || panelColumn < 0 || sampleColumn == panelColumn) {
             throw new IllegalArgumentException("Panel assignment file must have tab-separated Sample_ID and Panel columns: ${table}")
         }
-        int sampleColumn = headers.indexOf('Sample_ID')
-        int panelColumn = headers.indexOf('Panel')
         Map<String, String> assignments = [:]
         Map<String, List<String>> groups = [:]
         lines.eachWithIndex { row, index ->

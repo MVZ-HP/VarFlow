@@ -16,6 +16,7 @@ import unittest
 REPO = Path(__file__).resolve().parents[1]
 PANELS = ['b_lymphoid', 'EGP', 'myeloid', 'lymphom', 't_lymphoid', 'mrd', 'wes_panel', 'mrd_flt3']
 VOI_HEADER = 'MOLGEN_Nr\tGen\tTranskript_ID\tChr\tPos\tCDS-Position\tProtein-Position\n'
+NOISY_VOI_HEADER = ' Molgen-nr \t gEN \tTRANSKRIPT iD\tChR\tpOS\tcDs_position\tProtein-Postion\n'
 VOI_ROW = 'sample1\tTP53\tNM_000546.6\t17\t7674220\tc.743G>A\tp.R248Q\n'
 
 
@@ -154,6 +155,8 @@ class WorkflowTests(unittest.TestCase):
                         'MolID\tAuftragID\tPanelID', 'sample1\tORDER-1\tTP53',
                         'shared\tORDER-S\tAML', 'sample2\tORDER-2\tTP53'])
                 if module == 'panel_var_annotate':
+                    self.assertNotIn('-d', args)
+                    self.assertEqual(args[args.index('--af_th_hard') + 1], '0.2' if panel == 'mrd' else '1.0')
                     self.assertEqual(args.count('--voi'), 1)
                     self.assertEqual(record['voi'], VOI_HEADER + VOI_ROW)
                 if module != 'ngs_snv_call':
@@ -170,8 +173,13 @@ class WorkflowTests(unittest.TestCase):
             if panel in ['b_lymphoid', 't_lymphoid', 'myeloid', 'lymphom', 'EGP', 'mrd_flt3']:
                 annotation = self.record(group, 'panel_var_annotate.indel', run)
                 args = annotation['args']
+                self.assertNotIn('-d', args)
                 self.assertEqual(args[args.index('-p') + 1], 'reste_panel' if panel == 'EGP' else panel)
                 self.assertEqual(args[args.index('-r') + 1], '200' if panel == 'mrd_flt3' else '10')
+                if panel == 'mrd_flt3':
+                    self.assertNotIn('--af_th_hard', args)
+                else:
+                    self.assertEqual(args[args.index('--af_th_hard') + 1], '1.0')
                 self.assertEqual(args.count('--voi'), 1)
                 self.assertEqual(annotation['voi'], VOI_HEADER + VOI_ROW)
         self.assertTrue((output / 'varflow_log_file.test.txt').is_file())
@@ -181,7 +189,7 @@ class WorkflowTests(unittest.TestCase):
         for directory in [self.root, self.inputs]:
             with self.subTest(directory=directory.name):
                 table = directory / 'Kombilauf mit Leerzeichen_Beladungstabelle.txt'
-                table.write_bytes(source.read_bytes())
+                table.write_text(source.read_text().replace('Sample_ID\tPanel\n', ' SAMPLE–ID \tPnaEL\n', 1))
                 if directory == self.inputs:
                     # A closer match wins even when the parent has ambiguous tables.
                     for name in ['a_Beladungstabelle.txt', 'b_Beladungstabelle.txt']:
@@ -243,7 +251,8 @@ class WorkflowTests(unittest.TestCase):
 
     def test_voi_nearest_file_and_literal_filename(self):
         name = "run 'quoted' $(touch injected)_VorbekannteVarianten.txt"
-        contents = (REPO / 'tests/fixtures/variants_of_interest.tsv').read_text()
+        rows = (REPO / 'tests/fixtures/variants_of_interest.tsv').read_text().split('\n', 1)[1]
+        contents = NOISY_VOI_HEADER + rows
         (self.inputs / name).write_text(contents)
         (self.root / 'parent_VorbekannteVarianten.txt').write_text('must not be used')
         (self.inputs / 'backup_VorbekannteVarianten.txt.bak').write_text('must not be used')
@@ -253,14 +262,15 @@ class WorkflowTests(unittest.TestCase):
             annotation = self.record(output, module)
             args = annotation['args']
             self.assertEqual(args.count('--voi'), 1)
-            self.assertEqual(args[args.index('--voi') + 1], './' + name)
-            self.assertEqual(annotation['voi'], contents)
+            self.assertEqual(Path(args[args.index('--voi') + 1]).name, 'variants_of_interest.tsv')
+            self.assertEqual(annotation['voi'], VOI_HEADER + rows)
+        self.assertEqual((self.inputs / name).read_text(), contents)
         self.assertFalse(list((self.root / 'work').glob('*/*/injected')))
 
     def test_voi_explicit_file_overrides_discovery(self):
         name = "chosen 'quoted' $(touch injected) [voi].tsv"
-        contents = (REPO / 'tests/fixtures/variants_of_interest.tsv').read_text()
-        (self.root / name).write_text(contents)
+        rows = (REPO / 'tests/fixtures/variants_of_interest.tsv').read_text().split('\n', 1)[1]
+        (self.root / name).write_text(NOISY_VOI_HEADER + rows)
         (self.inputs / 'auto_VorbekannteVarianten.txt').write_text('must not be used')
         (self.root / 'parent_VorbekannteVarianten.txt').write_text('must not be used')
         for grouped in [False, True]:
@@ -278,8 +288,8 @@ class WorkflowTests(unittest.TestCase):
                         annotation = self.record(group, module, run)
                         args = annotation['args']
                         self.assertEqual(args.count('--voi'), 1)
-                        self.assertEqual(args[args.index('--voi') + 1], './' + name)
-                        self.assertEqual(annotation['voi'], contents)
+                        self.assertEqual(Path(args[args.index('--voi') + 1]).name, 'variants_of_interest.tsv')
+                        self.assertEqual(annotation['voi'], VOI_HEADER + rows)
                 shutil.rmtree(output)
         self.assertFalse(list((self.root / 'work').glob('*/*/injected')))
 
@@ -319,15 +329,16 @@ class WorkflowTests(unittest.TestCase):
         # The nearer file wins; shell metacharacters must remain literal.
         name = "run 'quoted' $(touch injected)_MolID-AuftragID-PanelID.txt"
         assignments = self.inputs / name
-        contents = 'MolID\tAuftragID\tPanelID\nsample1\tORDER-1\tTP53\n'
-        assignments.write_text(contents)
+        contents = ' panel_ iD \t MoL-iD \t auftraG- Idx \nTP53\tsample1\tORDER-1\n'
+        assignments.write_text(contents, encoding='utf-16')
         (self.root / 'parent_MolID-AuftragID-PanelID.txt').write_text('must not be used')
         output = self.run_workflow('myeloid', extra=['--skip_cnv', '--skip_indel'])
         record = self.record(output, 'panel_cov_qc')
         args = record['args']
         self.assertEqual(args.count('--panel_assignments'), 1)
-        self.assertEqual(args[args.index('--panel_assignments') + 1], name)
-        self.assertEqual(record['panel_assignments'], contents)
+        self.assertEqual(Path(args[args.index('--panel_assignments') + 1]).name, 'panel_assignments.tsv')
+        self.assertEqual(record['panel_assignments'], 'MolID\tAuftragID\tPanelID\nsample1\tORDER-1\tTP53\n')
+        self.assertEqual(assignments.read_text(encoding='utf-16'), contents)
         self.assertFalse(list((self.root / 'work').glob('*/*/injected')))
 
     def test_qc_conflicting_assignment_files(self):
@@ -456,8 +467,19 @@ class WorkflowTests(unittest.TestCase):
                                 lowcov='120')
 
     def test_wes_skip_covqc(self):
-        output = self.run_workflow('wes', extra=['--skip_covqc'])
+        output = self.run_workflow('wes', extra=['--assembly', 'hg19', '--skip_covqc'])
         self.assert_wes_outputs(output, 'reads_dir', skip_covqc=True)
+
+    def test_grch38_only_steps_reject_grch37_before_analysis(self):
+        cases = [('wes', 'bams_dir', 'hg19', 'Coverage QC for wes'),
+                 ('myeloid', 'bams_dir', 'GRCh37', 'CNV analysis for myeloid'),
+                 (self.mixed_input(), 'reads_dir', 'hg19', 'CNV analysis for b_lymphoid')]
+        for panel, entry, assembly, step in cases:
+            with self.subTest(panel=panel, entry=entry):
+                message = self.run_workflow(panel, entry, extra=['--assembly', assembly], success=False)
+                self.assertIn(step, message)
+                self.assertIn('requires GRCh38', message)
+                self.assertFalse(list((self.root / 'work').glob('*/*/.command.sh')))
 
     def test_mixed_wes_and_wes_panel(self):
         table = self.root / 'exome assignments.tsv'
@@ -500,13 +522,21 @@ class WorkflowTests(unittest.TestCase):
                     self.assertIsNone(annotation['voi'])
                 shutil.rmtree(output)
 
+    def test_explicit_vep_cache(self):
+        cache = self.root / 'VEP cache'
+        cache.mkdir()
+        output = self.run_workflow('myeloid', 'bams_dir', extra=['--vep_cache', str(cache)])
+        for module in ['panel_var_annotate', 'panel_var_annotate.indel']:
+            args = self.record(output, module)['args']
+            self.assertEqual(args[args.index('-d') + 1], '/vep')
+
     def test_t_lymphoid_cnv(self):
         for panel, entry, extra in [
             ('t_lymphoid', 'reads_dir', []),
             ('T-Ly', 'bams_dir', []),
             ('T-Ly', 'bam_vcf_dir', []),
-            ('T-Ly', 'vcfs_dir', []),
-            ('T-Ly', 'bams_dir', ['--skip_cnv']),
+            ('T-Ly', 'vcfs_dir', ['--assembly', 'hg19']),
+            ('T-Ly', 'bams_dir', ['--assembly', 'hg19', '--skip_cnv']),
         ]:
             with self.subTest(panel=panel, entry=entry, extra=extra):
                 output = self.run_workflow(panel, entry, extra=extra)
@@ -536,7 +566,7 @@ class WorkflowTests(unittest.TestCase):
                     self.assertEqual(args[args.index('-s') + 1], '3')
                     args = self.record(output, 'panel_var_annotate.indel')['args']
                     self.assertEqual(args[args.index('-p') + 1], 'mrd_flt3')
-                    self.assertEqual(args[args.index('-d') + 1], '/vep')
+                    self.assertNotIn('-d', args)
                     self.assertEqual(args[args.index('-f') + 1], '0.02' if '--minvaf' in extra else '0.003')
                     self.assertEqual(args[args.index('-r') + 1],
                                      extra[extra.index('--minvad') + 1] if '--minvad' in extra else '200')
