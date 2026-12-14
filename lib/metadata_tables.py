@@ -8,6 +8,11 @@ import unicodedata
 
 
 QC_COLUMNS = ('MolID', 'AuftragID', 'PanelID')
+QC_COLUMN_ALIASES = {
+    'MolID': ('MOLGEN Nr',),
+    'AuftragID': ('Auftrag',),
+    'PanelID': ('NGS Panel',),
+}
 VOI_COLUMNS = ('MOLGEN_Nr', 'Gen', 'Transkript_ID', 'Chr', 'Pos', 'CDS-Position', 'Protein-Position')
 
 
@@ -32,18 +37,21 @@ def one_typo(left, right):
                 and left[index + 2:] == right[index + 2:]))
 
 
-def resolve_columns(headers, columns, path, optional=()):
+def resolve_columns(headers, columns, path, optional=(), aliases=None):
+    aliases = aliases or {}
     keys = [header_key(header) for header in headers]
-    exact = {column: [i for i, key in enumerate(keys) if key == header_key(column)]
-             for column in columns}
+    expected_keys = {column: {header_key(name) for name in (column, *aliases.get(column, ()))}
+                     for column in columns}
+    exact = {column: [i for i, key in enumerate(keys) if key in expected]
+             for column, expected in expected_keys.items()}
     exact_indexes = {i for indexes in exact.values() for i in indexes}
     resolved = {}
     missing = []
     for column, matches in exact.items():
         if not matches:
-            expected = header_key(column)
             matches = [i for i, key in enumerate(keys)
-                       if key and i not in exact_indexes and one_typo(key, expected)]
+                       if key and i not in exact_indexes
+                       and any(one_typo(key, expected) for expected in expected_keys[column])]
         if len(matches) > 1:
             labels = ', '.join(repr(headers[i]) for i in matches)
             raise ValueError(f'{path}: ambiguous columns for {column}: {labels}')
@@ -80,7 +88,7 @@ def read_text(path, legacy_qc=False):
 def read_assignments(path):
     lines = iter(read_text(path, legacy_qc=True).splitlines())
     headers = next(lines, '').split('\t')
-    columns = tuple(resolve_columns(headers, QC_COLUMNS, path).values())
+    columns = tuple(resolve_columns(headers, QC_COLUMNS, path, aliases=QC_COLUMN_ALIASES).values())
     last_column = max(columns)
     assignments = {}
     for number, line in enumerate(lines, start=2):

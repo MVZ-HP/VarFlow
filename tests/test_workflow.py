@@ -330,7 +330,7 @@ class WorkflowTests(unittest.TestCase):
         # The nearer file wins; shell metacharacters must remain literal.
         name = "run 'quoted' $(touch injected)_MolID-AuftragID-PanelID.txt"
         assignments = self.inputs / name
-        contents = ' panel_ iD \t MoL-iD \t auftraG- Idx \nTP53\tsample1\tORDER-1\n'
+        contents = ' nGS_Panel \t MOLGEN-Nr \t Auftarg \nTP53\tsample1\tORDER-1\n'
         assignments.write_text(contents, encoding='utf-16')
         (self.root / 'parent_MolID-AuftragID-PanelID.txt').write_text('must not be used')
         output = self.run_workflow('myeloid', extra=['--skip_cnv', '--skip_indel'])

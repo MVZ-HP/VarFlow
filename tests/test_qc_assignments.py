@@ -11,6 +11,14 @@ spec.loader.exec_module(merger)
 
 
 class QCAssignmentTests(unittest.TestCase):
+    def test_merge_legacy_qc_headers(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / 'assignments.txt'
+            source.write_text('MOLGEN Nr\tAuftrag\tNGS Panel\nsample1\tORDER-1\tAML\n', encoding='utf-16')
+            output = source.with_suffix('.tsv')
+            merger.merge_assignments([source], output)
+            self.assertEqual(output.read_text(), 'MolID\tAuftragID\tPanelID\nsample1\tORDER-1\tAML\n')
+
     def test_merge_exports_and_preserve_sources(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

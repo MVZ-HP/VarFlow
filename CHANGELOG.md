@@ -16,6 +16,7 @@
 ### Behoben
 - CNV-Analyse für `t_lymphoid` und Übergabe der Panel-Zuordnungen an Coverage-QC korrigiert, auch in gemischten Läufen bzw. bei verlinkten Alignment-Verzeichnissen.
 - Die CNV-Analyse für `myeloid` und `lymphom` wählt bei erkannten DRAGEN-BAMs die passende DRAGEN-Referenz.
+- Coverage-QC akzeptiert die bisherigen Spaltenüberschriften `MOLGEN Nr`, `Auftrag` und `NGS Panel` in Zuordnungsdateien.
 - GRCh38-abhängige QC- und CNV-Schritte werden vor dem Start geprüft. Die Ausgabe ins Ergebnisverzeichnis funktioniert auch mit Nextflow 25.10.0.
 ### Modul-Versionen
   - `ngs_dna_align`: 1.0.2
