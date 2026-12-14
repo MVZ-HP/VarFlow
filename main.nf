@@ -175,7 +175,10 @@ workflow {
     if( !skipCoverageQc && 'wes' in panels ) {
       error "Coverage QC for wes requires GRCh38. Use --assembly hg38 or --skip_covqc."
     }
-    def cnvPanelsWithoutReference = panels.findAll { it in cnvPanels && it != 'wes_panel' }
+    // Prealigned myeloid and lymphom BAMs can use the GRCh37 DRAGEN reference.
+    def cnvPanelsWithoutReference = panels.findAll { panel ->
+      panel in cnvPanels && panel != 'wes_panel' && (params.reads_dir || !(panel in ['lymphom', 'myeloid']))
+    }
     if( !skipCnv && cnvPanelsWithoutReference ) {
       error "CNV analysis for ${cnvPanelsWithoutReference.join(', ')} requires GRCh38 with the bundled in-house reference. Use --assembly hg38 or --skip_cnv."
     }

@@ -56,7 +56,9 @@ Exactly one of the following input options must be provided:
 
 `mrd_flt3` accepts FASTQ, BAM, or combined BAM/VCF input; VCF-only input is rejected because indel calling requires BAMs. SNV calling and standard variant annotation remain skipped for every supported entry point.
 
-Coverage QC for `wes` requires GRCh38. Of the bundled in-house CNV references, only `wes_panel` supports GRCh37. For a GRCh37 run, use `--skip_covqc` or `--skip_cnv` to exclude a step whose resources require GRCh38.
+CNV uses the in-house reference for VarFlow-aligned BAMs. For `--bams_dir` and `--bam_vcf_dir`, VarFlow reads the BAM `@PG` records and selects the DRAGEN reference when they identify DRAGEN. BAMs without a DRAGEN program record use the in-house reference. A CNV run requires all input BAMs to agree on the reference type. The bundled DRAGEN references support `myeloid` and `lymphom` on GRCh37 and GRCh38.
+
+Coverage QC for `wes` requires GRCh38. Of the bundled in-house CNV references, only `wes_panel` supports GRCh37. For a GRCh37 run, `--skip_covqc` and `--skip_cnv` can exclude steps that need GRCh38 resources.
 
 Run ID selection is resolved in this order:
 

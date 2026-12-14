@@ -25,9 +25,21 @@ process panel_cnv_analysis {
       method = 'amplicon'
     }
 
+    def bam_arg = "'" + align_dir.toString().replace("'", "'\\''") + "'"
+    def select_reference = 'secondary_pipeline=inhouse'
+    if (!params.reads_dir) {
+      def detector = file("${moduleDir}/../../lib/cnv_input.py").text
+      select_reference = """secondary_pipeline=\$(python3 - ${bam_arg} <<'PY'
+${detector}
+PY
+)"""
+    }
+
     """
+    ${select_reference}
     python3 /app/scripts/panel_cnv_analysis.py \
-      -t ${align_dir} \
+      -t ${bam_arg} \
+      --secondary_pipeline "\$secondary_pipeline" \
       -a ${params.assembly} \
       -p ${panel} \
       -m ${method} \

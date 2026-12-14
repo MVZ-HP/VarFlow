@@ -169,6 +169,7 @@ class WorkflowTests(unittest.TestCase):
                 args = self.record(group, 'panel_cnv_analysis', run)['args']
                 self.assertEqual(args[args.index('-p') + 1], 't_lymphoid')
                 self.assertEqual(args[args.index('-m') + 1], 'amplicon')
+                self.assertEqual(args[args.index('--secondary_pipeline') + 1], 'inhouse')
             self.assertEqual((group / f'panel_var_annotate.indel.{run}').exists(), panel in ['b_lymphoid', 't_lymphoid', 'myeloid', 'lymphom', 'EGP', 'mrd_flt3'])
             if panel in ['b_lymphoid', 't_lymphoid', 'myeloid', 'lymphom', 'EGP', 'mrd_flt3']:
                 annotation = self.record(group, 'panel_var_annotate.indel', run)
@@ -472,7 +473,7 @@ class WorkflowTests(unittest.TestCase):
 
     def test_grch38_only_steps_reject_grch37_before_analysis(self):
         cases = [('wes', 'bams_dir', 'hg19', 'Coverage QC for wes'),
-                 ('myeloid', 'bams_dir', 'GRCh37', 'CNV analysis for myeloid'),
+                 ('myeloid', 'reads_dir', 'GRCh37', 'CNV analysis for myeloid'),
                  (self.mixed_input(), 'reads_dir', 'hg19', 'CNV analysis for b_lymphoid')]
         for panel, entry, assembly, step in cases:
             with self.subTest(panel=panel, entry=entry):
@@ -501,6 +502,8 @@ class WorkflowTests(unittest.TestCase):
         # Explicit named panels also suppress discovery, for every input mode.
         for name in ['a_Beladungstabelle.txt', 'b_Beladungstabelle.txt']:
             (self.root / name).write_text('must not be used')
+        (self.inputs / 'sample.bam').write_text(json.dumps({'PG': [
+            {'ID': 'bwa', 'PN': 'bwa', 'CL': 'bwa mem /runs/dragen/reference.fa'}]}))
         for entry in ['reads_dir', 'bams_dir', 'vcfs_dir', 'bam_vcf_dir']:
             with self.subTest(entry=entry):
                 output = self.run_workflow('myeloid', entry)
@@ -517,10 +520,36 @@ class WorkflowTests(unittest.TestCase):
                 self.assertEqual((output / 'panel_cnv_analysis.test').exists(), entry != 'vcfs_dir')
                 self.assertEqual((output / 'panel_var_annotate.indel.test').exists(), entry != 'vcfs_dir')
                 if entry != 'vcfs_dir':
+                    args = self.record(output, 'panel_cnv_analysis')['args']
+                    self.assertEqual(args[args.index('--secondary_pipeline') + 1], 'inhouse')
                     annotation = self.record(output, 'panel_var_annotate.indel')
                     self.assertNotIn('--voi', annotation['args'])
                     self.assertIsNone(annotation['voi'])
                 shutil.rmtree(output)
+
+    def test_prealigned_dragen_bams_select_dragen_reference(self):
+        subdir = self.inputs / 'sample output'
+        subdir.mkdir()
+        (subdir / 'tumor.bam').write_text(json.dumps({'PG': [
+            {'ID': 'DRAGEN.1'}, {'ID': 'samtools', 'PN': 'samtools', 'PP': 'DRAGEN.1'}]}))
+        (self.inputs / 'second.bam').write_text(json.dumps({'PG': [
+            {'ID': 'alignment', 'PN': 'Illumina DRAGEN'}]}))
+        for entry, assembly in [('bam_vcf_dir', 'hg38'), ('bams_dir', 'hg19')]:
+            with self.subTest(entry=entry):
+                output = self.run_workflow('myeloid', entry, extra=['--assembly', assembly])
+                args = self.record(output, 'panel_cnv_analysis')['args']
+                self.assertEqual(args[args.index('--secondary_pipeline') + 1], 'dragen')
+                self.assertEqual(args[args.index('-a') + 1], assembly)
+                shutil.rmtree(output)
+
+    def test_cnv_rejects_mixed_bam_provenance(self):
+        for filename, program in [('aligned.bam', 'bwa'), ('external.bam', 'dragen')]:
+            (self.inputs / filename).write_text(json.dumps({'PG': [{'ID': program}]}))
+        message = self.run_workflow('myeloid', 'bam_vcf_dir', success=False)
+        self.assertIn('CNV inputs mix DRAGEN BAMs', message)
+        self.assertIn('aligned.bam', message)
+        self.assertIn('external.bam', message)
+        self.assertFalse(list(self.root.glob('varflow.*/panel_cnv_analysis.test')))
 
     def test_explicit_vep_cache(self):
         cache = self.root / 'VEP cache'

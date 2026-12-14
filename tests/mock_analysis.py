@@ -1,13 +1,23 @@
 #!/usr/bin/python3
 """Test replacement for the container's analysis commands."""
+from contextlib import contextmanager
 import json
 from pathlib import Path
 import sys
 import time
+from types import SimpleNamespace
 
-# Run the module's TSV merge with real Python, before mocking analysis.
+
+@contextmanager
+def alignment_file(filename, mode, check_sq):
+    # BAM fixtures for provenance checks contain the decoded header as JSON.
+    yield SimpleNamespace(header=SimpleNamespace(to_dict=lambda: json.loads(Path(filename).read_text())))
+
+
+# Run preprocessing with real Python, before mocking analysis.
 if len(sys.argv) > 1 and sys.argv[1] == '-':
     sys.argv = sys.argv[1:]
+    sys.modules['pysam'] = SimpleNamespace(AlignmentFile=alignment_file)
     exec(compile(sys.stdin.read(), '<workflow preprocessing>', 'exec'))
     sys.exit(0)
 
