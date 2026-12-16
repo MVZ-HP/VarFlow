@@ -10,7 +10,7 @@ process panel_var_annotate_indel {
   publishDir path: { publish_dir }, mode: 'copy', overwrite: true
 
   input:
-    tuple path(snv_dir), val(run_id), val(publish_dir)
+    tuple path(indel_dir, stageAs: 'pindel_calls'), val(run_id), val(publish_dir)
 
   output:
     // Keep run_id in the path name for clarity
@@ -22,9 +22,13 @@ process panel_var_annotate_indel {
     def minvaf = params.minvaf ?: 1.5
     def minvad = params.minvad ?: 10
 
+    def prepare_vcfs = file("${moduleDir}/prepare_pindel_vcfs.py").text
     """
+    python3 - pindel_calls indel_annotation_input <<'PY'
+${prepare_vcfs}
+PY
     panel-var-annotate \
-      -i ${snv_dir} \
+      -i indel_annotation_input \
       -a ${params.assembly} \
       -p ${params.panel} \
       -m ${mincov} \
